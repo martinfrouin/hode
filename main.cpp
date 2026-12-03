@@ -46,6 +46,7 @@ static bool _fullscreen = false;
 static bool _widescreen = false;
 static const char *_dumpBackgroundsPath = 0;
 static const char *_dumpSpritesPath = 0;
+static const char *_dumpPafPath = 0;
 
 static const bool _runBenchmark = false;
 static bool _runMenu = true;
@@ -224,6 +225,7 @@ int main(int argc, char *argv[]) {
 				{ "cheats",     required_argument, 0, 6 },
 				{ "dump-backgrounds", required_argument, 0, 7 },
 				{ "dump-sprites", required_argument, 0, 8 },
+				{ "dump-paf", required_argument, 0, 9 },
 				{ 0, 0, 0, 0 },
 			};
 			int index;
@@ -267,6 +269,9 @@ int main(int argc, char *argv[]) {
 			case 8:
 				_dumpSpritesPath = strdup(optarg);
 				break;
+			case 9:
+				_dumpPafPath = strdup(optarg);
+				break;
 			default:
 				fprintf(stdout, _usage, argv[0]);
 				return -1;
@@ -286,7 +291,12 @@ int main(int argc, char *argv[]) {
 		delete g;
 		return 0;
 	}
-	if (_dumpBackgroundsPath && isPsx) {
+	if (_dumpPafPath) {
+		dumpPafFrames(g, _dumpPafPath, 8);
+		delete g;
+		return 0;
+	}
+	if (_dumpBackgroundsPath) {
 		dumpBackgroundsPsx(g, _dumpBackgroundsPath);
 		delete g;
 		return 0;

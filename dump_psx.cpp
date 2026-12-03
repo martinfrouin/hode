@@ -4,7 +4,9 @@
 
 #include "dump_psx.h"
 #include "game.h"
+#include "lzw.h"
 #include "mdec.h"
+#include "paf.h"
 #include "resource.h"
 #include "util.h"
 #include "video.h"
@@ -86,7 +88,7 @@ static bool fileExists(const char *path) {
 	return false;
 }
 
-static void dumpOverlaysPsx(Resource *res, Video *video, int screen, const char *outDir, uint8_t *rgb, int *count) {
+static void dumpOverlaysPsx(Resource *res, Video *video, int level, int screen, const char *outDir, uint8_t *rgb, int *count, FILE *manifest) {
 	const LvlBackgroundData *dat = &res->_resLvlScreenBackgroundDataTable[screen];
 	if (!dat->backgroundBitmapTable[0]) {
 		return;
@@ -126,6 +128,9 @@ static void dumpOverlaysPsx(Resource *res, Video *video, int screen, const char 
 				snprintf(path, sizeof(path), "%s/%s.png", outDir, o->name);
 				savePNG(path, crop, o->cropW, o->cropH);
 				free(crop);
+				char bgName[32];
+				psxBackgroundName(bgName, sizeof(bgName), level, screen, 0);
+				fprintf(manifest, "%s %s %d %d %d %d\n", o->name, bgName, o->cropX, o->cropY, o->cropW, o->cropH);
 				++*count;
 			}
 		}
@@ -241,6 +246,9 @@ static void fillTransparent(uint8_t *rgba, int w, int h) {
 	}
 }
 
+static FILE *_spritesManifest;
+static int _spritesLevel, _spritesType;
+
 static void dumpSpriteImage(const uint8_t *src, int w, int h, const uint8_t *const *palettes, int palettesCount, const char *outDir, int *count) {
 	static uint8_t idx[kMaxSpriteSize * kMaxSpriteSize], mask[kMaxSpriteSize * kMaxSpriteSize], buf[kMaxSpriteSize * kMaxSpriteSize * 4];
 	if (!src || w == 0 || h == 0 || w > kMaxSpriteSize || h > kMaxSpriteSize || !psxDecodeSprite(src, w, h, idx, mask)) {
@@ -248,6 +256,9 @@ static void dumpSpriteImage(const uint8_t *src, int w, int h, const uint8_t *con
 	}
 	char path[512];
 	snprintf(path, sizeof(path), "%s/spr_%08x.png", outDir, psxSpriteHash(idx, mask, w, h));
+	if (_spritesManifest) {
+		fprintf(_spritesManifest, "%d %d %08x\n", _spritesLevel, _spritesType, psxSpriteHash(idx, mask, w, h));
+	}
 	if (fileExists(path)) {
 		return;
 	}
@@ -318,7 +329,11 @@ static int collectPalettes(const LvlBackgroundData *dat, const uint8_t **palette
 void dumpSpritesPsx(Game *g, const char *outDir) {
 	Resource *res = g->_res;
 	int count = 0;
+	char manifestPath[512];
+	snprintf(manifestPath, sizeof(manifestPath), "%s/sprites.txt", outDir);
+	_spritesManifest = fopen(manifestPath, "w");
 	for (int level = 0; level < kLvl_test; ++level) {
+		_spritesLevel = level;
 		res->loadLevelData(level);
 		const uint8_t *palettes[kMaxScreens * 4];
 		int palettesCount = 0;
@@ -327,9 +342,11 @@ void dumpSpritesPsx(Game *g, const char *outDir) {
 		}
 		for (int i = 0; i < (int)kMaxSpriteTypes; ++i) {
 			if (res->_resLvlSpriteDataPtrTable[i]) {
+				_spritesType = i;
 				dumpSpriteFrames(&res->_resLevelData0x2988Table[i], palettes, palettesCount, outDir, &count);
 			}
 		}
+		_spritesType = -1;
 		for (unsigned int screen = 0; screen < res->_lvlHdr.screensCount; ++screen) {
 			const LvlBackgroundData *dat = &res->_resLvlScreenBackgroundDataTable[screen];
 			const uint8_t *screenPalettes[4];
@@ -352,14 +369,25 @@ void dumpSpritesPsx(Game *g, const char *outDir) {
 		}
 		res->unloadLvlData();
 	}
+	fclose(_spritesManifest);
+	_spritesManifest = 0;
 	fprintf(stdout, "%d sprite frames written to '%s'\n", count, outDir);
 }
 
 void dumpBackgroundsPsx(Game *g, const char *outDir) {
 	Resource *res = g->_res;
 	Video *video = g->_video;
-	video->initPsx();
+	const bool isPsx = res->_isPsx;
+	if (isPsx) {
+		video->initPsx();
+	}
 	uint8_t *rgb = (uint8_t *)malloc(Video::W * Video::H * 3);
+	uint8_t *indexed = (uint8_t *)malloc(Video::W * Video::H);
+	char manifestPath[512];
+	snprintf(manifestPath, sizeof(manifestPath), "%s/overlays.txt", outDir);
+	FILE *manifest = fopen(manifestPath, "w");
+	snprintf(manifestPath, sizeof(manifestPath), "%s/grid.txt", outDir);
+	FILE *grid = fopen(manifestPath, "w");
 	int count = 0;
 	int overlaysCount = 0;
 	for (int level = 0; level < kLvl_test; ++level) {
@@ -370,12 +398,23 @@ void dumpBackgroundsPsx(Game *g, const char *outDir) {
 				if (!dat->backgroundBitmapTable[i]) {
 					continue;
 				}
-				MdecOutput *mdec = &video->_mdec;
-				mdec->x = mdec->y = 0;
-				mdec->w = Video::W;
-				mdec->h = Video::H;
-				decodeMDEC(dat->backgroundBitmapTable[i] + 4, Video::W * Video::H * sizeof(uint16_t), 0, 0, Video::W, Video::H, mdec);
-				yuvToRgb(mdec, Video::W, Video::H, rgb);
+				if (isPsx) {
+					MdecOutput *mdec = &video->_mdec;
+					mdec->x = mdec->y = 0;
+					mdec->w = Video::W;
+					mdec->h = Video::H;
+					decodeMDEC(dat->backgroundBitmapTable[i] + 4, Video::W * Video::H * sizeof(uint16_t), 0, 0, Video::W, Video::H, mdec);
+					yuvToRgb(mdec, Video::W, Video::H, rgb);
+				} else {
+					if (!dat->backgroundPaletteTable[i]) {
+						continue;
+					}
+					decodeLZW(dat->backgroundBitmapTable[i] + 2, indexed);
+					const uint8_t *pal = dat->backgroundPaletteTable[i] + 2;
+					for (int j = 0; j < Video::W * Video::H; ++j) {
+						memcpy(rgb + j * 3, pal + indexed[j] * 3, 3);
+					}
+				}
 				char name[32];
 				psxBackgroundName(name, sizeof(name), level, screen, i);
 				char path[512];
@@ -384,11 +423,70 @@ void dumpBackgroundsPsx(Game *g, const char *outDir) {
 				++count;
 			}
 		}
+		for (unsigned int screen = 0; isPsx && screen < res->_lvlHdr.screensCount; ++screen) {
+			dumpOverlaysPsx(res, video, level, screen, outDir, rgb, &overlaysCount, manifest);
+		}
 		for (unsigned int screen = 0; screen < res->_lvlHdr.screensCount; ++screen) {
-			dumpOverlaysPsx(res, video, screen, outDir, rgb, &overlaysCount);
+			const uint8_t *n = res->_screensGrid[screen];
+			fprintf(grid, "%d %d %d %d %d %d\n", level, screen, n[kPosTopScreen], n[kPosRightScreen], n[kPosBottomScreen], n[kPosLeftScreen]);
 		}
 		res->unloadLvlData();
 	}
 	free(rgb);
+	free(indexed);
+	fclose(manifest);
+	fclose(grid);
 	fprintf(stdout, "%d backgrounds and %d overlays written to '%s'\n", count, overlaysCount, outDir);
+}
+
+void dumpPafFrames(Game *g, const char *outDir, int step) {
+	PafPlayer *paf = g->_paf;
+	uint8_t *rgb = (uint8_t *)malloc(PafPlayer::kVideoWidth * PafPlayer::kVideoHeight * 3);
+	int count = 0;
+	for (int num = 0; num < PafPlayer::kMaxVideosCount && !paf->_skipCutscenes; ++num) {
+		paf->preload(num);
+		if (paf->_videoNum != num) {
+			continue;
+		}
+		PafHeader *hdr = &paf->_pafHdr;
+		paf->_file.seek(paf->_videoOffset + hdr->startOffset, SEEK_SET);
+		for (int i = 0; i < 4; ++i) {
+			memset(paf->_pageBuffers[i], 0, PafPlayer::kPageBufferSize);
+		}
+		memset(paf->_paletteBuffer, 0, sizeof(paf->_paletteBuffer));
+		paf->_currentPageBuffer = 0;
+		int currentFrameBlock = 0;
+		uint32_t blocksCountForFrame = hdr->preloadFrameBlocksCount;
+		for (int i = 0; i < (int)hdr->framesCount; ++i) {
+			blocksCountForFrame += hdr->frameBlocksCountTable[i];
+			while (blocksCountForFrame != 0) {
+				paf->_file.read(paf->_bufferBlock, hdr->readBufferSize);
+				const uint32_t dstOffset = hdr->frameBlocksOffsetTable[currentFrameBlock] & ~(1 << 31);
+				if (!(hdr->frameBlocksOffsetTable[currentFrameBlock] & (1 << 31))) {
+					memcpy(paf->_demuxVideoFrameBlocks + dstOffset, paf->_bufferBlock, hdr->readBufferSize);
+				}
+				++currentFrameBlock;
+				--blocksCountForFrame;
+			}
+			paf->decodeVideoFrame(paf->_demuxVideoFrameBlocks + hdr->framesOffsetTable[i]);
+			if (i % step == 0) {
+				const uint8_t *page = paf->_pageBuffers[paf->_currentPageBuffer];
+				for (int j = 0; j < PafPlayer::kVideoWidth * PafPlayer::kVideoHeight; ++j) {
+					for (int k = 0; k < 3; ++k) {
+						const uint8_t c = paf->_paletteBuffer[page[j] * 3 + k];
+						rgb[j * 3 + k] = (c << 2) | (c >> 4);
+					}
+				}
+				char path[512];
+				snprintf(path, sizeof(path), "%s/paf%02d_%05d.png", outDir, num, i);
+				savePNG(path, rgb, PafPlayer::kVideoWidth, PafPlayer::kVideoHeight);
+				++count;
+			}
+			++paf->_currentPageBuffer;
+			paf->_currentPageBuffer &= 3;
+		}
+		paf->unload();
+	}
+	free(rgb);
+	fprintf(stdout, "%d video frames written to '%s'\n", count, outDir);
 }

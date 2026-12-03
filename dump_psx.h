@@ -11,5 +11,6 @@ bool psxDecodeSprite(const uint8_t *src, int w, int h, uint8_t *idx, uint8_t *ma
 uint32_t psxSpriteHash(const uint8_t *idx, const uint8_t *mask, int w, int h);
 void dumpSpritesPsx(Game *g, const char *outDir);
 void dumpBackgroundsPsx(Game *g, const char *outDir);
+void dumpPafFrames(Game *g, const char *outDir, int step);
 
 #endif

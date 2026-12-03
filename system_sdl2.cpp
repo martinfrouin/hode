@@ -77,11 +77,12 @@ struct System_SDL2 : System {
 	struct {
 		char name[32];
 		SDL_Texture *texture;
-	} _hdCache[96];
+	} _hdCache[512];
 	int _hdCacheNext;
 	SDL_Texture *_hdTexture;
 	HdOverlay _hdOverlays[16];
 	int _hdOverlaysCount;
+	bool _hdWide;
 	struct HdSpriteTexture {
 		std::vector<uint8_t> pixels; // index1, index2, blend weight of index2, alpha
 		int w, h;
@@ -463,6 +464,9 @@ SDL_Texture *System_SDL2::loadHdTexture(const char *name) {
 	SDL_Surface *surface = IMG_Load(path);
 	if (surface) {
 		_hdCache[i].texture = SDL_CreateTextureFromSurface(_renderer, surface);
+		if (_hdCache[i].texture) {
+			SDL_SetTextureScaleMode(_hdCache[i].texture, SDL_ScaleModeLinear);
+		}
 		SDL_FreeSurface(surface);
 	} else {
 		warning("Unable to load HD texture '%s'", path);
@@ -481,6 +485,7 @@ void System_SDL2::setBackgroundHd(const char *name, const HdOverlay *overlays, i
 }
 
 void System_SDL2::drawBackground(const SDL_Rect *dst) {
+	_hdWide = false;
 	if (!_hdTexture) {
 		if (_backgroundTexture) {
 			SDL_RenderCopy(_renderer, _backgroundTexture, 0, dst);
@@ -493,7 +498,23 @@ void System_SDL2::drawBackground(const SDL_Rect *dst) {
 		SDL_RenderGetLogicalSize(_renderer, &full.w, &full.h);
 		dst = &full;
 	}
-	SDL_RenderCopy(_renderer, _hdTexture, 0, dst);
+	int bw, bh;
+	SDL_QueryTexture(_hdTexture, 0, 0, &bw, &bh);
+	const int cw = bh * _screenW / _screenH;
+	_hdWide = bw > cw && _widescreenTexture;
+	if (bw > cw) {
+		SDL_Rect s = { (bw - cw) / 2, 0, cw, bh };
+		if (_widescreenTexture) {
+			s.x = 0;
+			s.w = bw;
+			SDL_Rect d = { dst->x - (bw - cw) / 2 * dst->w / cw, dst->y, bw * dst->w / cw, dst->h };
+			SDL_RenderCopy(_renderer, _hdTexture, &s, &d);
+		} else {
+			SDL_RenderCopy(_renderer, _hdTexture, &s, dst);
+		}
+	} else {
+		SDL_RenderCopy(_renderer, _hdTexture, 0, dst);
+	}
 	for (int i = 0; i < _hdOverlaysCount; ++i) {
 		const HdOverlay *o = &_hdOverlays[i];
 		SDL_Rect d;
@@ -584,6 +605,7 @@ SDL_Texture *System_SDL2::getHdSpriteTexture(uint32_t hash) {
 				SDL_FreeSurface(rgba);
 				t.texture = SDL_CreateTexture(_renderer, SDL_PIXELFORMAT_RGBA8888, SDL_TEXTUREACCESS_STREAMING, t.w, t.h);
 				SDL_SetTextureBlendMode(t.texture, SDL_BLENDMODE_BLEND);
+				SDL_SetTextureScaleMode(t.texture, SDL_ScaleModeLinear);
 			}
 		} else {
 			warning("Unable to load HD sprite '%s'", path);
@@ -627,7 +649,7 @@ void System_SDL2::drawHdSprites(const SDL_Rect *dst, int dx, int dy) {
 		SDL_RenderGetLogicalSize(_renderer, &full.w, &full.h);
 		dst = &full;
 	}
-	SDL_RenderSetClipRect(_renderer, dst);
+	SDL_RenderSetClipRect(_renderer, _hdWide ? 0 : dst);
 	for (size_t i = 0; i < _hdSprites.size(); ++i) {
 		const HdSprite *spr = &_hdSprites[i];
 		SDL_Texture *t = getHdSpriteTexture(spr->hash);
@@ -735,11 +757,15 @@ void System_SDL2::updateScreen(bool drawWidescreen) {
 		r.y += (r.h - h) / 2;
 		r.h = h;
 		drawBackground(&r);
-		drawHdSprites(&r, 0, 0);
+		if (drawWidescreen) {
+			drawHdSprites(&r, 0, 0);
+		}
 		SDL_RenderCopy(_renderer, _texture, 0, &r);
 	} else {
 		drawBackground(0);
-		drawHdSprites(0, _shakeDx, _shakeDy);
+		if (drawWidescreen) {
+			drawHdSprites(0, _shakeDx, _shakeDy);
+		}
 		SDL_RenderCopy(_renderer, _texture, 0, 0);
 	}
 	SDL_RenderPresent(_renderer);
@@ -1133,7 +1159,7 @@ void System_SDL2::prepareScaledGfx(const char *caption, bool fullscreen, bool wi
 	}
 	const int windowW = widescreen ? h * 16 / 9 : w;
 	const int windowH = h;
-	const int flags = fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : SDL_WINDOW_RESIZABLE;
+	const int flags = SDL_WINDOW_ALLOW_HIGHDPI | (fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : SDL_WINDOW_RESIZABLE);
 	_window = SDL_CreateWindow(caption, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, windowW, windowH, flags);
 	SDL_Surface *icon = SDL_LoadBMP(kIconBmp);
 	if (icon) {
@@ -1152,6 +1178,7 @@ void System_SDL2::prepareScaledGfx(const char *caption, bool fullscreen, bool wi
 		} else {
 			_widescreenTexture = SDL_CreateTexture(_renderer, SDL_PIXELFORMAT_RGB888, SDL_TEXTUREACCESS_STREAMING, _screenW, _screenH);
 		}
+		SDL_SetTextureScaleMode(_widescreenTexture, SDL_ScaleModeLinear);
 	} else {
 		_widescreenTexture = 0;
 	}
