@@ -3,6 +3,7 @@
  * Copyright (C) 2009-2011 Gregory Montoir (cyx@users.sourceforge.net)
  */
 
+#include "dump_psx.h"
 #include "game.h"
 #include "fileio.h"
 #include "level.h"
@@ -339,6 +340,7 @@ void Game::setupBackgroundBitmap() {
 		playSound(lvl->backgroundBitmapId, 0, 0, 3);
 	}
 	if (_res->_isPsx) {
+		psxBackgroundName(_video->_backgroundHdName, sizeof(_video->_backgroundHdName), _currentLevel, _res->_currentScreenResourceNum, num);
 		_video->decodeBackgroundPsx(bmp + 2, -1, Video::W, Video::H);
 	} else {
 		decodeLZW(bmp, _video->_backgroundLayer);
@@ -1821,6 +1823,7 @@ void Game::drawPlasmaCannon() {
 void Game::updateBackgroundPsx(int num) {
 	if (_res->_isPsx) {
 		const LvlBackgroundData *lvl = &_res->_resLvlScreenBackgroundDataTable[_res->_currentScreenResourceNum];
+		psxBackgroundName(_video->_backgroundHdName, sizeof(_video->_backgroundHdName), _currentLevel, _res->_currentScreenResourceNum, num);
 		_video->decodeBackgroundPsx(lvl->backgroundBitmapTable[num] + 4, -1, Video::W, Video::H);
 	}
 }

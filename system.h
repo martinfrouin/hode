@@ -37,6 +37,12 @@ struct AudioCallback {
 	void *userdata;
 };
 
+struct HdOverlay {
+	int x, y, w, h;
+	int cropX, cropY, cropW, cropH;
+	char name[24];
+};
+
 struct System {
 	PlayerInput inp, pad;
 
@@ -52,6 +58,8 @@ struct System {
 	virtual void clearPalette() = 0;
 	virtual void copyRect(int x, int y, int w, int h, const uint8_t *buf, int pitch) = 0;
 	virtual void copyYuv(int w, int h, const uint8_t *y, int ypitch, const uint8_t *u, int upitch, const uint8_t *v, int vpitch) = 0;
+	virtual void setBackgroundHdPath(const char *path) {}
+	virtual void setBackgroundHd(const char *name, const HdOverlay *overlays, int overlaysCount) {}
 	virtual void fillRect(int x, int y, int w, int h, uint8_t color) = 0;
 	virtual void copyRectWidescreen(int w, int h, const uint8_t *buf, const uint8_t *pal) = 0;
 	virtual void shakeScreen(int dx, int dy) = 0;

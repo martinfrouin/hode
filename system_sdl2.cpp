@@ -4,6 +4,7 @@
  */
 
 #include <SDL.h>
+#include <SDL_image.h>
 #include <stdarg.h>
 #include <math.h>
 #include "scaler.h"
@@ -70,6 +71,15 @@ struct System_SDL2 : System {
 	uint8_t _gammaLut[256];
 	SDL_GameController *_controller;
 	SDL_Joystick *_joystick;
+	char *_hdPath;
+	struct {
+		char name[32];
+		SDL_Texture *texture;
+	} _hdCache[96];
+	int _hdCacheNext;
+	SDL_Texture *_hdTexture;
+	HdOverlay _hdOverlays[16];
+	int _hdOverlaysCount;
 
 	System_SDL2();
 	virtual ~System_SDL2() {}
@@ -81,6 +91,10 @@ struct System_SDL2 : System {
 	virtual void clearPalette();
 	virtual void copyRect(int x, int y, int w, int h, const uint8_t *buf, int pitch);
 	virtual void copyYuv(int w, int h, const uint8_t *y, int ypitch, const uint8_t *u, int upitch, const uint8_t *v, int vpitch);
+	virtual void setBackgroundHdPath(const char *path);
+	virtual void setBackgroundHd(const char *name, const HdOverlay *overlays, int overlaysCount);
+	SDL_Texture *loadHdTexture(const char *name);
+	void drawBackground(const SDL_Rect *dst);
 	virtual void fillRect(int x, int y, int w, int h, uint8_t color);
 	virtual void copyRectWidescreen(int w, int h, const uint8_t *buf, const uint8_t *pal);
 	virtual void shakeScreen(int dx, int dy);
@@ -191,6 +205,14 @@ void System_SDL2::destroy() {
 		SDL_DestroyTexture(_backgroundTexture);
 		_backgroundTexture = 0;
 	}
+	for (int i = 0; i < (int)ARRAYSIZE(_hdCache); ++i) {
+		if (_hdCache[i].texture) {
+			SDL_DestroyTexture(_hdCache[i].texture);
+		}
+		_hdCache[i].name[0] = 0;
+		_hdCache[i].texture = 0;
+	}
+	_hdTexture = 0;
 	if (_renderer) {
 		SDL_DestroyRenderer(_renderer);
 		_renderer = 0;
@@ -393,6 +415,86 @@ void System_SDL2::copyYuv(int w, int h, const uint8_t *y, int ypitch, const uint
 	}
 }
 
+void System_SDL2::setBackgroundHdPath(const char *path) {
+	free(_hdPath);
+	_hdPath = strdup(path);
+}
+
+SDL_Texture *System_SDL2::loadHdTexture(const char *name) {
+	for (int i = 0; i < (int)ARRAYSIZE(_hdCache); ++i) {
+		if (strcmp(_hdCache[i].name, name) == 0) {
+			return _hdCache[i].texture;
+		}
+	}
+	if (_hdTexture && _hdCache[_hdCacheNext].texture == _hdTexture) {
+		_hdCacheNext = (_hdCacheNext + 1) % (int)ARRAYSIZE(_hdCache);
+	}
+	const int i = _hdCacheNext;
+	_hdCacheNext = (_hdCacheNext + 1) % (int)ARRAYSIZE(_hdCache);
+	if (_hdCache[i].texture) {
+		SDL_DestroyTexture(_hdCache[i].texture);
+		_hdCache[i].texture = 0;
+	}
+	snprintf(_hdCache[i].name, sizeof(_hdCache[i].name), "%s", name);
+	char path[512];
+	snprintf(path, sizeof(path), "%s/%s.png", _hdPath, name);
+	SDL_Surface *surface = IMG_Load(path);
+	if (surface) {
+		_hdCache[i].texture = SDL_CreateTextureFromSurface(_renderer, surface);
+		SDL_FreeSurface(surface);
+	} else {
+		warning("Unable to load HD texture '%s'", path);
+	}
+	return _hdCache[i].texture;
+}
+
+void System_SDL2::setBackgroundHd(const char *name, const HdOverlay *overlays, int overlaysCount) {
+	_hdTexture = 0;
+	if (!_hdPath || !name || !_renderer) {
+		return;
+	}
+	_hdTexture = loadHdTexture(name);
+	_hdOverlaysCount = overlaysCount;
+	memcpy(_hdOverlays, overlays, overlaysCount * sizeof(HdOverlay));
+}
+
+void System_SDL2::drawBackground(const SDL_Rect *dst) {
+	if (!_hdTexture) {
+		if (_backgroundTexture) {
+			SDL_RenderCopy(_renderer, _backgroundTexture, 0, dst);
+		}
+		return;
+	}
+	SDL_Rect full;
+	if (!dst) {
+		full.x = full.y = 0;
+		SDL_RenderGetLogicalSize(_renderer, &full.w, &full.h);
+		dst = &full;
+	}
+	SDL_RenderCopy(_renderer, _hdTexture, 0, dst);
+	for (int i = 0; i < _hdOverlaysCount; ++i) {
+		const HdOverlay *o = &_hdOverlays[i];
+		SDL_Rect d;
+		d.x = dst->x + o->x * dst->w / _screenW;
+		d.y = dst->y + o->y * dst->h / _screenH;
+		d.w = dst->x + (o->x + o->w) * dst->w / _screenW - d.x;
+		d.h = dst->y + (o->y + o->h) * dst->h / _screenH - d.y;
+		SDL_Texture *t = loadHdTexture(o->name);
+		int tw, th;
+		if (t && SDL_QueryTexture(t, 0, 0, &tw, &th) == 0) {
+			SDL_Rect s;
+			s.x = (o->x - o->cropX) * tw / o->cropW;
+			s.y = (o->y - o->cropY) * th / o->cropH;
+			s.w = o->w * tw / o->cropW;
+			s.h = o->h * th / o->cropH;
+			SDL_RenderCopy(_renderer, t, &s, &d);
+		} else {
+			SDL_Rect s = { o->x, o->y, o->w, o->h };
+			SDL_RenderCopy(_renderer, _backgroundTexture, &s, &d);
+		}
+	}
+}
+
 void System_SDL2::fillRect(int x, int y, int w, int h, uint8_t color) {
 	assert(x >= 0 && x + w <= _screenW && y >= 0 && y + h <= _screenH);
 	if (w == _screenW) {
@@ -476,14 +578,10 @@ void System_SDL2::updateScreen(bool drawWidescreen) {
 		r.w = w;
 		r.y += (r.h - h) / 2;
 		r.h = h;
-		if (_backgroundTexture) {
-			SDL_RenderCopy(_renderer, _backgroundTexture, 0, &r);
-		}
+		drawBackground(&r);
 		SDL_RenderCopy(_renderer, _texture, 0, &r);
 	} else {
-		if (_backgroundTexture) {
-			SDL_RenderCopy(_renderer, _backgroundTexture, 0, 0);
-		}
+		drawBackground(0);
 		SDL_RenderCopy(_renderer, _texture, 0, 0);
 	}
 	SDL_RenderPresent(_renderer);

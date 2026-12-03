@@ -8,6 +8,7 @@
 
 #include "intern.h"
 #include "mdec.h"
+#include "system.h"
 
 enum {
 	kSprHorizFlip  = 1 << 0, // left-right
@@ -49,6 +50,10 @@ struct Video {
 
 	MdecOutput _mdec;
 	const uint8_t *_backgroundPsx;
+	char _backgroundHdName[32];
+	bool _backgroundHdActive;
+	HdOverlay _hdOverlays[16];
+	int _hdOverlaysCount;
 
 	Video();
 	~Video();

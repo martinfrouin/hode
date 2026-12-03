@@ -10,6 +10,7 @@
 #include <getopt.h>
 #include <sys/stat.h>
 
+#include "dump_psx.h"
 #include "game.h"
 #include "menu.h"
 #include "mixer.h"
@@ -38,10 +39,12 @@ static const char *_usage =
 	"  --savepath=PATH   Path to save files (default '.')\n"
 	"  --level=NUM       Start at level NUM\n"
 	"  --checkpoint=NUM  Start at checkpoint NUM\n"
+	"  --dump-backgrounds=PATH  Write PSX backgrounds as PNG to PATH and exit\n"
 ;
 
 static bool _fullscreen = false;
 static bool _widescreen = false;
+static const char *_dumpBackgroundsPath = 0;
 
 static const bool _runBenchmark = false;
 static bool _runMenu = true;
@@ -122,6 +125,8 @@ static void handleConfigIni(Game *g, const char *section, const char *name, cons
 			_fullscreen = configBool(value);
 		} else if (strcmp(name, "widescreen") == 0) {
 			_widescreen = configBool(value);
+		} else if (strcmp(name, "hd_backgrounds") == 0) {
+			g_system->setBackgroundHdPath(value);
 		}
 	}
 }
@@ -216,6 +221,7 @@ int main(int argc, char *argv[]) {
 				{ "checkpoint", required_argument, 0, 4 },
 				{ "debug",      required_argument, 0, 5 },
 				{ "cheats",     required_argument, 0, 6 },
+				{ "dump-backgrounds", required_argument, 0, 7 },
 				{ 0, 0, 0, 0 },
 			};
 			int index;
@@ -253,6 +259,9 @@ int main(int argc, char *argv[]) {
 			case 6:
 				cheats |= atoi(optarg);
 				break;
+			case 7:
+				_dumpBackgroundsPath = strdup(optarg);
+				break;
 			default:
 				fprintf(stdout, _usage, argv[0]);
 				return -1;
@@ -267,6 +276,11 @@ int main(int argc, char *argv[]) {
 	// load setup.dat (PC) or setup.dax (PSX)
 	g->_res->loadSetupDat();
 	const bool isPsx = g->_res->_isPsx;
+	if (_dumpBackgroundsPath && isPsx) {
+		dumpBackgroundsPsx(g, _dumpBackgroundsPath);
+		delete g;
+		return 0;
+	}
 	g_system->init(_title, Video::W, Video::H, _fullscreen, _widescreen, isPsx);
 	setupAudio(g);
 	if (isPsx) {

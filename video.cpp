@@ -4,6 +4,7 @@
  */
 
 #include "video.h"
+#include "dump_psx.h"
 #include "mdec.h"
 #include "system.h"
 
@@ -31,6 +32,9 @@ Video::Video() {
 	_transformShadowLayerDelta = 0;
 	memset(&_mdec, 0, sizeof(_mdec));
 	_backgroundPsx = 0;
+	_backgroundHdName[0] = 0;
+	_backgroundHdActive = false;
+	_hdOverlaysCount = 0;
 }
 
 Video::~Video() {
@@ -77,9 +81,12 @@ void Video::updateGameDisplay(uint8_t *buf) {
 
 void Video::updateYuvDisplay() {
 	g_system->copyYuv(Video::W, Video::H, _mdec.planes[0].ptr, _mdec.planes[0].pitch, _mdec.planes[1].ptr, _mdec.planes[1].pitch, _mdec.planes[2].ptr, _mdec.planes[2].pitch);
+	g_system->setBackgroundHd(_backgroundHdActive ? _backgroundHdName : 0, _hdOverlays, _hdOverlaysCount);
 }
 
 void Video::copyYuvBackBuffer() {
+	_hdOverlaysCount = 0;
+	_backgroundHdActive = (_backgroundPsx != 0);
 	if (_backgroundPsx) {
 		_mdec.x = 0;
 		_mdec.y = 0;
@@ -91,6 +98,7 @@ void Video::copyYuvBackBuffer() {
 
 void Video::clearYuvBackBuffer() {
 	_backgroundPsx = 0;
+	_backgroundHdActive = false;
 }
 
 void Video::updateScreen() {
@@ -491,6 +499,7 @@ void Video::decodeBackgroundPsx(const uint8_t *src, int size, int w, int h, int 
 	if (size < 0) {
 		_backgroundPsx = src;
 	} else {
+		_backgroundHdActive = false;
 		_mdec.x = x;
 		_mdec.y = y;
 		_mdec.w = w;
@@ -502,6 +511,7 @@ void Video::decodeBackgroundPsx(const uint8_t *src, int size, int w, int h, int 
 void Video::decodeBackgroundOverlayPsx(const uint8_t *src, int x, int y) {
 	const uint16_t size = READ_LE_UINT16(src + 2);
 	if (size > 6) {
+		const uint32_t hash = psxOverlayHash(src);
 		const int count = READ_LE_UINT32(src + 4);
 		assert(count >= 1 && count <= 3);
 		int offset = 8;
@@ -511,6 +521,22 @@ void Video::decodeBackgroundOverlayPsx(const uint8_t *src, int x, int y) {
 			const int len = READ_LE_UINT16(src + offset + 2);
 			_mdec.w = src[offset + 4] * 16;
 			_mdec.h = src[offset + 5] * 16;
+			if (_hdOverlaysCount < (int)ARRAYSIZE(_hdOverlays)) {
+				HdOverlay *o = &_hdOverlays[_hdOverlaysCount];
+				o->x = MAX(_mdec.x, 0);
+				o->y = MAX(_mdec.y, 0);
+				o->w = MIN(_mdec.x + _mdec.w, (int)W) - o->x;
+				o->h = MIN(_mdec.y + _mdec.h, (int)H) - o->y;
+				if (o->w > 0 && o->h > 0) {
+					static const int kMargin = 16;
+					o->cropX = MAX(o->x - kMargin, 0);
+					o->cropY = MAX(o->y - kMargin, 0);
+					o->cropW = MIN(o->x + o->w + kMargin, (int)W) - o->cropX;
+					o->cropH = MIN(o->y + o->h + kMargin, (int)H) - o->cropY;
+					snprintf(o->name, sizeof(o->name), "ovl_%08x_%d", hash, i);
+					++_hdOverlaysCount;
+				}
+			}
 			const int mbOrderLength = src[offset + 6];
 			const int mbOrderOffset = src[offset + 7];
 			const uint8_t *data = &src[offset + 8];
