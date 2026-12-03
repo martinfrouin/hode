@@ -54,6 +54,13 @@ struct Video {
 	bool _backgroundHdActive;
 	HdOverlay _hdOverlays[16];
 	int _hdOverlaysCount;
+	uint16_t *_frontOwner;
+	uint8_t *_frontOwnerColor;
+	uint8_t *_residualLayer;
+	HdSprite _hdSprites[256];
+	int _hdSpritesCount;
+	bool _hdSpritesRecording;
+	bool _hdSpritesValid;
 
 	Video();
 	~Video();
@@ -65,6 +72,9 @@ struct Video {
 	void updateYuvDisplay();
 	void copyYuvBackBuffer();
 	void clearYuvBackBuffer();
+	void beginHdSprites();
+	void endHdSprites();
+	void drawSpriteFront(const uint8_t *src, int x, int y, uint8_t flags, uint16_t w, uint16_t h);
 	void updateScreen();
 	void clearBackBuffer();
 	void clearPalette();

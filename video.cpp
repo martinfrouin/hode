@@ -35,9 +35,18 @@ Video::Video() {
 	_backgroundHdName[0] = 0;
 	_backgroundHdActive = false;
 	_hdOverlaysCount = 0;
+	_frontOwner = 0;
+	_frontOwnerColor = 0;
+	_residualLayer = 0;
+	_hdSpritesCount = 0;
+	_hdSpritesRecording = false;
+	_hdSpritesValid = false;
 }
 
 Video::~Video() {
+	free(_frontOwner);
+	free(_frontOwnerColor);
+	free(_residualLayer);
 	free(_shadowLayer);
 	free(_frontLayer);
 	free(_backgroundLayer);
@@ -59,6 +68,65 @@ void Video::initPsx() {
 	_mdec.planes[kOutputPlaneCb].pitch = w2;
 	_mdec.planes[kOutputPlaneCr].ptr = (uint8_t *)malloc(w2 * h2);
 	_mdec.planes[kOutputPlaneCr].pitch = w2;
+	_frontOwner = (uint16_t *)calloc(W * H, sizeof(uint16_t));
+	_frontOwnerColor = (uint8_t *)calloc(W * H, 1);
+	_residualLayer = (uint8_t *)malloc(W * H);
+}
+
+void Video::beginHdSprites() {
+	if (_frontOwner && g_system->isHdEnabled()) {
+		memset(_frontOwner, 0, W * H * sizeof(uint16_t));
+		_hdSpritesCount = 0;
+		_hdSpritesRecording = true;
+	}
+}
+
+void Video::endHdSprites() {
+	if (_hdSpritesRecording) {
+		_hdSpritesRecording = false;
+		_hdSpritesValid = true;
+	}
+}
+
+void Video::drawSpriteFront(const uint8_t *src, int x, int y, uint8_t flags, uint16_t w, uint16_t h) {
+	decodeSPR(src, _frontLayer, x, y, flags, w, h);
+	if (!_hdSpritesRecording) {
+		return;
+	}
+	static const int kMaxSize = 512;
+	static uint8_t idx[kMaxSize * kMaxSize], mask[kMaxSize * kMaxSize];
+	if (w > kMaxSize || h > kMaxSize || !psxDecodeSprite(src, w, h, idx, mask)) {
+		return;
+	}
+	const uint32_t hash = psxSpriteHash(idx, mask, w, h);
+	int owner = 0;
+	if (_hdSpritesCount < (int)ARRAYSIZE(_hdSprites) && g_system->hasHdSprite(hash)) {
+		HdSprite *spr = &_hdSprites[_hdSpritesCount++];
+		spr->hash = hash;
+		spr->x = x;
+		spr->y = y;
+		spr->w = w;
+		spr->h = h;
+		spr->flags = flags & (kSprHorizFlip | kSprVertFlip);
+		owner = _hdSpritesCount;
+	}
+	// pixels written later by anything else (lines, shadows, text) no longer match and stay low resolution
+	for (int j = 0; j < h; ++j) {
+		const int sy = (flags & kSprVertFlip) ? y + h - 1 - j : y + j;
+		if (sy < 0 || sy >= H) {
+			continue;
+		}
+		for (int i = 0; i < w; ++i) {
+			if (!mask[j * w + i]) {
+				continue;
+			}
+			const int sx = (flags & kSprHorizFlip) ? x + w - 1 - i : x + i;
+			if (sx >= 0 && sx < W) {
+				_frontOwner[sy * W + sx] = owner;
+				_frontOwnerColor[sy * W + sx] = idx[j * w + i];
+			}
+		}
+	}
 }
 
 static int colorBrightness(int r, int g, int b) {
@@ -73,7 +141,17 @@ void Video::updateGamePalette(const uint16_t *pal) {
 }
 
 void Video::updateGameDisplay(uint8_t *buf) {
-	g_system->copyRect(0, 0, W, H, buf, 256);
+	if (_hdSpritesValid && buf == _frontLayer) {
+		for (int i = 0; i < W * H; ++i) {
+			_residualLayer[i] = (_frontOwner[i] != 0 && buf[i] == _frontOwnerColor[i]) ? 0 : buf[i];
+		}
+		g_system->copyRect(0, 0, W, H, _residualLayer, 256);
+		g_system->setHdSprites(_hdSprites, _hdSpritesCount);
+	} else {
+		g_system->copyRect(0, 0, W, H, buf, 256);
+		g_system->setHdSprites(0, 0);
+	}
+	_hdSpritesValid = false;
 	if (_mdec.planes[kOutputPlaneY].ptr) {
 		updateYuvDisplay();
 	}

@@ -1830,6 +1830,7 @@ void Game::updateBackgroundPsx(int num) {
 
 void Game::drawScreen() {
 	memcpy(_video->_frontLayer, _video->_backgroundLayer, Video::W * Video::H);
+	_video->beginHdSprites();
 	_video->copyYuvBackBuffer();
 
 	// redraw background animation sprites
@@ -1858,7 +1859,7 @@ void Game::drawScreen() {
 	for (int i = 1; i < 4; ++i) {
 		for (Sprite *spr = _typeSpritesList[i]; spr; spr = spr->nextPtr) {
 			if ((spr->num & 0x1000) != 0) {
-				_video->decodeSPR(spr->bitmapBits, _video->_frontLayer, spr->xPos, spr->yPos, (spr->num >> 0xE) & 3, spr->w, spr->h);
+				_video->drawSpriteFront(spr->bitmapBits, spr->xPos, spr->yPos, (spr->num >> 0xE) & 3, spr->w, spr->h);
 			}
 		}
 	}
@@ -1870,7 +1871,7 @@ void Game::drawScreen() {
 	for (int i = 4; i < 8; ++i) {
 		for (Sprite *spr = _typeSpritesList[i]; spr; spr = spr->nextPtr) {
 			if ((spr->num & 0x1000) != 0) {
-				_video->decodeSPR(spr->bitmapBits, _video->_frontLayer, spr->xPos, spr->yPos, (spr->num >> 0xE) & 3, spr->w, spr->h);
+				_video->drawSpriteFront(spr->bitmapBits, spr->xPos, spr->yPos, (spr->num >> 0xE) & 3, spr->w, spr->h);
 			}
 		}
 	}
@@ -1896,7 +1897,7 @@ void Game::drawScreen() {
 	for (int i = 1; i < 12; ++i) {
 		for (Sprite *spr = _typeSpritesList[i]; spr; spr = spr->nextPtr) {
 			if ((spr->num & 0x1000) != 0) {
-				_video->decodeSPR(spr->bitmapBits, _video->_frontLayer, spr->xPos, spr->yPos, (spr->num >> 0xE) & 3, spr->w, spr->h);
+				_video->drawSpriteFront(spr->bitmapBits, spr->xPos, spr->yPos, (spr->num >> 0xE) & 3, spr->w, spr->h);
 			}
 		}
 	}
@@ -1908,10 +1909,11 @@ void Game::drawScreen() {
 	for (int i = 12; i <= 24; ++i) {
 		for (Sprite *spr = _typeSpritesList[i]; spr; spr = spr->nextPtr) {
 			if ((spr->num & 0x1000) != 0) {
-				_video->decodeSPR(spr->bitmapBits, _video->_frontLayer, spr->xPos, spr->yPos, (spr->num >> 0xE) & 3, spr->w, spr->h);
+				_video->drawSpriteFront(spr->bitmapBits, spr->xPos, spr->yPos, (spr->num >> 0xE) & 3, spr->w, spr->h);
 			}
 		}
 	}
+	_video->endHdSprites();
 }
 
 static void gamePafCallback(void *userdata) {

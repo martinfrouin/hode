@@ -45,6 +45,7 @@ static const char *_usage =
 static bool _fullscreen = false;
 static bool _widescreen = false;
 static const char *_dumpBackgroundsPath = 0;
+static const char *_dumpSpritesPath = 0;
 
 static const bool _runBenchmark = false;
 static bool _runMenu = true;
@@ -222,6 +223,7 @@ int main(int argc, char *argv[]) {
 				{ "debug",      required_argument, 0, 5 },
 				{ "cheats",     required_argument, 0, 6 },
 				{ "dump-backgrounds", required_argument, 0, 7 },
+				{ "dump-sprites", required_argument, 0, 8 },
 				{ 0, 0, 0, 0 },
 			};
 			int index;
@@ -262,6 +264,9 @@ int main(int argc, char *argv[]) {
 			case 7:
 				_dumpBackgroundsPath = strdup(optarg);
 				break;
+			case 8:
+				_dumpSpritesPath = strdup(optarg);
+				break;
 			default:
 				fprintf(stdout, _usage, argv[0]);
 				return -1;
@@ -276,6 +281,11 @@ int main(int argc, char *argv[]) {
 	// load setup.dat (PC) or setup.dax (PSX)
 	g->_res->loadSetupDat();
 	const bool isPsx = g->_res->_isPsx;
+	if (_dumpSpritesPath && isPsx) {
+		dumpSpritesPsx(g, _dumpSpritesPath);
+		delete g;
+		return 0;
+	}
 	if (_dumpBackgroundsPath && isPsx) {
 		dumpBackgroundsPsx(g, _dumpBackgroundsPath);
 		delete g;

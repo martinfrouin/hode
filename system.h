@@ -43,6 +43,12 @@ struct HdOverlay {
 	char name[24];
 };
 
+struct HdSprite {
+	uint32_t hash;
+	int x, y, w, h;
+	uint8_t flags;
+};
+
 struct System {
 	PlayerInput inp, pad;
 
@@ -60,6 +66,9 @@ struct System {
 	virtual void copyYuv(int w, int h, const uint8_t *y, int ypitch, const uint8_t *u, int upitch, const uint8_t *v, int vpitch) = 0;
 	virtual void setBackgroundHdPath(const char *path) {}
 	virtual void setBackgroundHd(const char *name, const HdOverlay *overlays, int overlaysCount) {}
+	virtual bool isHdEnabled() { return false; }
+	virtual bool hasHdSprite(uint32_t hash) { return false; }
+	virtual void setHdSprites(const HdSprite *sprites, int spritesCount) {}
 	virtual void fillRect(int x, int y, int w, int h, uint8_t color) = 0;
 	virtual void copyRectWidescreen(int w, int h, const uint8_t *buf, const uint8_t *pal) = 0;
 	virtual void shakeScreen(int dx, int dy) = 0;

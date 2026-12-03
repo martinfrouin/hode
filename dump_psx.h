@@ -7,6 +7,9 @@ struct Game;
 
 uint32_t psxOverlayHash(const uint8_t *src);
 void psxBackgroundName(char *buf, int size, int level, int screen, int num);
+bool psxDecodeSprite(const uint8_t *src, int w, int h, uint8_t *idx, uint8_t *mask);
+uint32_t psxSpriteHash(const uint8_t *idx, const uint8_t *mask, int w, int h);
+void dumpSpritesPsx(Game *g, const char *outDir);
 void dumpBackgroundsPsx(Game *g, const char *outDir);
 
 #endif
