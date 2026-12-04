@@ -47,6 +47,7 @@ static bool _widescreen = false;
 static const char *_dumpBackgroundsPath = 0;
 static const char *_dumpSpritesPath = 0;
 static const char *_dumpPafPath = 0;
+static const char *_dumpImagesPath = 0;
 
 static const bool _runBenchmark = false;
 static bool _runMenu = true;
@@ -226,6 +227,7 @@ int main(int argc, char *argv[]) {
 				{ "dump-backgrounds", required_argument, 0, 7 },
 				{ "dump-sprites", required_argument, 0, 8 },
 				{ "dump-paf", required_argument, 0, 9 },
+				{ "dump-images", required_argument, 0, 10 },
 				{ 0, 0, 0, 0 },
 			};
 			int index;
@@ -272,6 +274,9 @@ int main(int argc, char *argv[]) {
 			case 9:
 				_dumpPafPath = strdup(optarg);
 				break;
+			case 10:
+				_dumpImagesPath = strdup(optarg);
+				break;
 			default:
 				fprintf(stdout, _usage, argv[0]);
 				return -1;
@@ -288,6 +293,11 @@ int main(int argc, char *argv[]) {
 	const bool isPsx = g->_res->_isPsx;
 	if (_dumpSpritesPath && isPsx) {
 		dumpSpritesPsx(g, _dumpSpritesPath);
+		delete g;
+		return 0;
+	}
+	if (_dumpImagesPath) {
+		dumpImagesPsx(g, _dumpImagesPath);
 		delete g;
 		return 0;
 	}

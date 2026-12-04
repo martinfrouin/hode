@@ -467,7 +467,15 @@ static uint32_t resFixPointersLevelData0x2988(uint8_t *src, uint8_t *ptr, LvlObj
 			WRITE_LE_UINT32(dat->framesOffsetsTable + i * sizeof(uint32_t), framesOffset);
 			framesOffset += size;
 		}
-		dat->coordsOffsetsTable = ptr;
+		dat->coordsOffsetsTable = 0;
+		if (dat->coordsData) {
+			dat->coordsOffsetsTable = (uint8_t *)malloc(dat->coordsCount * sizeof(uint32_t));
+			uint32_t coordsOffset = 0;
+			for (int i = 0; i < dat->coordsCount; ++i) {
+				WRITE_LE_UINT32(dat->coordsOffsetsTable + i * sizeof(uint32_t), coordsOffset);
+				coordsOffset += dat->coordsData[coordsOffset] * 4 + 1;
+			}
+		}
 		return 0;
 	}
 
@@ -631,6 +639,8 @@ void Resource::unloadLvlData() {
 		if (dat->unk0 == 1) {
 			free(dat->framesOffsetsTable);
 			dat->framesOffsetsTable = 0;
+			free(dat->coordsOffsetsTable);
+			dat->coordsOffsetsTable = 0;
 		}
 		free(_resLvlSpriteDataPtrTable[i]);
 		_resLvlSpriteDataPtrTable[i] = 0;

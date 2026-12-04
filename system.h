@@ -69,6 +69,7 @@ struct System {
 	virtual bool isHdEnabled() { return false; }
 	virtual bool hasHdSprite(uint32_t hash) { return false; }
 	virtual void setHdSprites(const HdSprite *sprites, int spritesCount) {}
+	virtual void setHdShadow(const uint8_t *alpha) {}
 	virtual void fillRect(int x, int y, int w, int h, uint8_t color) = 0;
 	virtual void copyRectWidescreen(int w, int h, const uint8_t *buf, const uint8_t *pal) = 0;
 	virtual void shakeScreen(int dx, int dy) = 0;

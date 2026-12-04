@@ -5,6 +5,7 @@
 #include "dump_psx.h"
 #include "game.h"
 #include "lzw.h"
+#include "menu.h"
 #include "mdec.h"
 #include "paf.h"
 #include "resource.h"
@@ -74,6 +75,14 @@ uint32_t psxOverlayHash(const uint8_t *src) {
 	const int len = READ_LE_UINT16(src + 2) + 2;
 	uint32_t h = 2166136261u;
 	for (int i = 0; i < len; ++i) {
+		h = (h ^ src[i]) * 16777619u;
+	}
+	return h;
+}
+
+uint32_t psxImageHash(const uint8_t *src, int size) {
+	uint32_t h = 2166136261u;
+	for (int i = 0; i < size; ++i) {
 		h = (h ^ src[i]) * 16777619u;
 	}
 	return h;
@@ -489,4 +498,102 @@ void dumpPafFrames(Game *g, const char *outDir, int step) {
 	}
 	free(rgb);
 	fprintf(stdout, "%d video frames written to '%s'\n", count, outDir);
+}
+
+static void saveMdecImage(Video *video, const uint8_t *src, int size, int w, int h, const char *outDir, uint8_t *rgb, int *count) {
+	char path[512];
+	snprintf(path, sizeof(path), "%s/img_%08x.png", outDir, psxImageHash(src, size));
+	if (size <= 0 || (w == Video::W && size < 1024) || fileExists(path)) {
+		return;
+	}
+	MdecOutput *mdec = &video->_mdec;
+	mdec->x = mdec->y = 0;
+	mdec->w = w;
+	mdec->h = h;
+	decodeMDEC(src, size, 0, 0, w, h, mdec);
+	yuvToRgb(mdec, w, h, rgb);
+	savePNG(path, rgb, w, h);
+	++*count;
+}
+
+static void saveBitmapsGroup(Video *video, const DatBitmapsGroup *group, int groupsCount, const uint8_t *data, const char *outDir, uint8_t *rgb, int *count) {
+	for (int i = 0; i < groupsCount; ++i) {
+		saveMdecImage(video, data + group[i].offset, group[i].palette - group[i].offset, group[i].w, group[i].h, outDir, rgb, count);
+	}
+}
+
+static void saveMenuOverlays(Video *video, const DatSpritesGroup *group, const uint8_t *ptr, const char *outDir, uint8_t *rgb, uint8_t *crop, int *count) {
+	ptr += group->firstFrameOffset;
+	for (uint32_t i = 0; i < group->count; ++i) {
+		const int framesCount = READ_LE_UINT32(ptr + 4);
+		if (framesCount != 0 && (framesCount & 0x100) == 0) {
+			MdecOutput *mdec = &video->_mdec;
+			for (int p = 0; p < 3; ++p) {
+				memset(mdec->planes[p].ptr, p == 0 ? 16 : 128, mdec->planes[p].pitch * (p == 0 ? Video::H : Video::H / 2));
+			}
+			video->_hdOverlaysCount = 0;
+			video->decodeBackgroundOverlayPsx(ptr);
+			yuvToRgb(mdec, Video::W, Video::H, rgb);
+			for (int j = 0; j < video->_hdOverlaysCount; ++j) {
+				const HdOverlay *o = &video->_hdOverlays[j];
+				char path[512];
+				snprintf(path, sizeof(path), "%s/%s.png", outDir, o->name);
+				if (fileExists(path)) {
+					continue;
+				}
+				for (int y = 0; y < o->cropH; ++y) {
+					memcpy(crop + y * o->cropW * 3, rgb + ((o->cropY + y) * Video::W + o->cropX) * 3, o->cropW * 3);
+				}
+				savePNG(path, crop, o->cropW, o->cropH);
+				++*count;
+			}
+		}
+		ptr += READ_LE_UINT16(ptr + 2) + 2;
+	}
+}
+
+void dumpImagesPsx(Game *g, const char *outDir) {
+	Resource *res = g->_res;
+	Video *video = g->_video;
+	video->initPsx();
+	uint8_t *rgb = (uint8_t *)malloc(Video::W * Video::H * 3);
+	uint8_t *crop = (uint8_t *)malloc(Video::W * Video::H * 3);
+	uint8_t *buf = (uint8_t *)malloc(Video::W * Video::H * 2);
+	int count = 0;
+	for (int num = 0; num < 46; ++num) {
+		const int size = res->_datHdr.hintsImageSizeTable[num];
+		if (size > 0 && size <= Video::W * Video::H && res->loadDatHintImage(num, buf, 0)) {
+			saveMdecImage(video, buf, size, Video::W, Video::H, outDir, rgb, &count);
+		}
+	}
+	res->loadDatMenuBuffers();
+	Menu *m = new Menu(g, g->_paf, res, video);
+	m->loadData();
+	saveMdecImage(video, m->_titleBitmapData, m->_titleBitmapSize, Video::W, Video::H, outDir, rgb, &count);
+	saveMdecImage(video, m->_playerBitmapData, m->_playerBitmapSize, Video::W, Video::H, outDir, rgb, &count);
+	for (int i = 0; i < Menu::kOptionsCount; ++i) {
+		if (m->_optionsBitmapData[i]) {
+			saveMdecImage(video, m->_optionsBitmapData[i], m->_optionsBitmapSize[i], Video::W, Video::H, outDir, rgb, &count);
+		}
+	}
+	saveBitmapsGroup(video, m->_cutscenesBitmaps, res->_datHdr.cutscenesCount, m->_cutscenesBitmapsData, outDir, rgb, &count);
+	for (int i = 0; i < Menu::kCheckpointLevelsCount; ++i) {
+		saveBitmapsGroup(video, m->_checkpointsBitmaps[i], res->_datHdr.levelCheckpointsCount[i], m->_checkpointsBitmapsData[i], outDir, rgb, &count);
+	}
+	saveBitmapsGroup(video, m->_levelsBitmaps, res->_datHdr.levelsCount, m->_levelsBitmapsData, outDir, rgb, &count);
+	const int imagesCount = count;
+	saveMenuOverlays(video, m->_titleSprites, (const uint8_t *)&m->_titleSprites[1], outDir, rgb, crop, &count);
+	saveMenuOverlays(video, m->_playerSprites, (const uint8_t *)&m->_playerSprites[1], outDir, rgb, crop, &count);
+	for (int i = 0; i < res->_datHdr.iconsCount; ++i) {
+		saveMenuOverlays(video, &m->_iconsSprites[i], m->_iconsSpritesData, outDir, rgb, crop, &count);
+	}
+	for (int i = 0; i < m->_optionsButtonSpritesCount; ++i) {
+		saveMenuOverlays(video, (const DatSpritesGroup *)(m->_optionsButtonSpritesData + i * 20 + 4), m->_optionsButtonSpritesData, outDir, rgb, crop, &count);
+	}
+	delete m;
+	res->unloadDatMenuBuffers();
+	free(rgb);
+	free(crop);
+	free(buf);
+	fprintf(stdout, "%d menu images and %d menu overlays written to '%s'\n", imagesCount, count - imagesCount, outDir);
 }

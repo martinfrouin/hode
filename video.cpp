@@ -34,10 +34,13 @@ Video::Video() {
 	_backgroundPsx = 0;
 	_backgroundHdName[0] = 0;
 	_backgroundHdActive = false;
+	_imageHdActive = false;
 	_hdOverlaysCount = 0;
 	_frontOwner = 0;
 	_frontOwnerColor = 0;
 	_residualLayer = 0;
+	_shadowAlpha = 0;
+	_hdShadowActive = false;
 	_hdSpritesCount = 0;
 	_hdSpritesRecording = false;
 	_hdSpritesValid = false;
@@ -47,6 +50,7 @@ Video::~Video() {
 	free(_frontOwner);
 	free(_frontOwnerColor);
 	free(_residualLayer);
+	free(_shadowAlpha);
 	free(_shadowLayer);
 	free(_frontLayer);
 	free(_backgroundLayer);
@@ -71,11 +75,17 @@ void Video::initPsx() {
 	_frontOwner = (uint16_t *)calloc(W * H, sizeof(uint16_t));
 	_frontOwnerColor = (uint8_t *)calloc(W * H, 1);
 	_residualLayer = (uint8_t *)malloc(W * H);
+	_shadowAlpha = (uint8_t *)calloc(W * H, 1);
 }
 
 void Video::beginHdSprites() {
 	if (_frontOwner && g_system->isHdEnabled()) {
 		memset(_frontOwner, 0, W * H * sizeof(uint16_t));
+		memset(_shadowAlpha, 0, W * H);
+		_hdShadowActive = false;
+		for (int i = 0; i < 256; ++i) {
+			_shadowRatio[i] = -1.f;
+		}
 		_hdSpritesCount = 0;
 		_hdSpritesRecording = true;
 	}
@@ -124,6 +134,7 @@ void Video::drawSpriteFront(const uint8_t *src, int x, int y, uint8_t flags, uin
 			if (sx >= 0 && sx < W) {
 				_frontOwner[sy * W + sx] = owner;
 				_frontOwnerColor[sy * W + sx] = idx[j * w + i];
+				_shadowAlpha[sy * W + sx] = 0;
 			}
 		}
 	}
@@ -147,9 +158,11 @@ void Video::updateGameDisplay(uint8_t *buf) {
 		}
 		g_system->copyRect(0, 0, W, H, _residualLayer, 256);
 		g_system->setHdSprites(_hdSprites, _hdSpritesCount);
+		g_system->setHdShadow(_hdShadowActive ? _shadowAlpha : 0);
 	} else {
 		g_system->copyRect(0, 0, W, H, buf, 256);
 		g_system->setHdSprites(0, 0);
+		g_system->setHdShadow(0);
 	}
 	_hdSpritesValid = false;
 	if (_mdec.planes[kOutputPlaneY].ptr) {
@@ -159,11 +172,12 @@ void Video::updateGameDisplay(uint8_t *buf) {
 
 void Video::updateYuvDisplay() {
 	g_system->copyYuv(Video::W, Video::H, _mdec.planes[0].ptr, _mdec.planes[0].pitch, _mdec.planes[1].ptr, _mdec.planes[1].pitch, _mdec.planes[2].ptr, _mdec.planes[2].pitch);
-	g_system->setBackgroundHd(_backgroundHdActive ? _backgroundHdName : 0, _hdOverlays, _hdOverlaysCount);
+	g_system->setBackgroundHd(_imageHdActive ? _imageHdName : (_backgroundHdActive ? _backgroundHdName : 0), _hdOverlays, _hdOverlaysCount);
 }
 
 void Video::copyYuvBackBuffer() {
 	_hdOverlaysCount = 0;
+	_imageHdActive = false;
 	_backgroundHdActive = (_backgroundPsx != 0);
 	if (_backgroundPsx) {
 		_mdec.x = 0;
@@ -177,6 +191,7 @@ void Video::copyYuvBackBuffer() {
 void Video::clearYuvBackBuffer() {
 	_backgroundPsx = 0;
 	_backgroundHdActive = false;
+	_imageHdActive = false;
 }
 
 void Video::updateScreen() {
@@ -448,6 +463,43 @@ static uint8_t lookupColor(uint8_t a, uint8_t b, const uint8_t *lut) {
 	return (a >= 144 && b < 144) ? lut[b] : b;
 }
 
+static float colorLuminance(const uint8_t *pal, int c) {
+	return pal[c * 3] * .3f + pal[c * 3 + 1] * .59f + pal[c * 3 + 2] * .11f + 1.f;
+}
+
+void Video::recordHdShadow(int pos, int msb, uint8_t prev, uint8_t color) {
+	const int owner = _frontOwner[pos];
+	if (prev != 0 && owner == 0) {
+		return;
+	}
+	float ratio;
+	if (prev != 0) {
+		ratio = colorLuminance(_palette, color) / colorLuminance(_palette, prev);
+	} else {
+		// over the HD background the original color is unknown: use the average darkening of this shadow
+		if (_shadowRatio[msb] < 0.f) {
+			float sum = 0.f;
+			int count = 0;
+			for (int c = 1; c < 144; ++c) {
+				const float l = colorLuminance(_palette, c);
+				if (l > 24.f) {
+					sum += colorLuminance(_palette, _shadowColorLookupTable[(msb << 8) | c]) / l;
+					++count;
+				}
+			}
+			_shadowRatio[msb] = count ? sum / count : .5f;
+		}
+		ratio = _shadowRatio[msb];
+	}
+	ratio = ratio < 0.f ? 0.f : (ratio > 1.f ? 1.f : ratio);
+	_shadowAlpha[pos] = (uint8_t)((1.f - ratio) * 255.f + .5f);
+	_frontOwnerColor[pos] = color;
+	if (owner == 0) {
+		_frontOwner[pos] = 0xFFFF;
+	}
+	_hdShadowActive = true;
+}
+
 void Video::applyShadowColors(int x, int y, int src_w, int src_h, int dst_pitch, int src_pitch, uint8_t *dst1, uint8_t *dst2, uint8_t *src1, uint8_t *src2) {
 	assert(dst1 == _shadowLayer);
 	assert(dst2 == _frontLayer);
@@ -468,7 +520,11 @@ void Video::applyShadowColors(int x, int y, int src_w, int src_h, int dst_pitch,
 				// lookup color matrix
 				//   if msb < 144 : _frontLayer.color
 				//   if msb >= 144 : if _frontLayer.color < 144 ? shadowPalette[ _frontLayer.color ] : _frontLayer.color
+				const uint8_t prev = dst2[i];
 				dst2[i] = _shadowColorLookupTable[offset];
+				if (_hdSpritesRecording && dst2[i] != prev) {
+					recordHdShadow((y + j) * W + x + i, offset >> 8, prev, dst2[i]);
+				}
 			} else {
 				dst2[i] = lookupColor(_shadowLayer[offset], dst2[i], _shadowColorLut);
 			}
@@ -578,6 +634,26 @@ void Video::decodeBackgroundPsx(const uint8_t *src, int size, int w, int h, int 
 		_backgroundPsx = src;
 	} else {
 		_backgroundHdActive = false;
+		const uint32_t hash = psxImageHash(src, size);
+		if (x == 0 && y == 0 && w == W && h == H) {
+			snprintf(_imageHdName, sizeof(_imageHdName), "img_%08x", hash);
+			_imageHdActive = true;
+			_hdOverlaysCount = 0;
+		} else if (_imageHdActive && _hdOverlaysCount < (int)ARRAYSIZE(_hdOverlays)) {
+			HdOverlay *o = &_hdOverlays[_hdOverlaysCount];
+			o->x = MAX(x, 0);
+			o->y = MAX(y, 0);
+			o->w = MIN(x + w, (int)W) - o->x;
+			o->h = MIN(y + h, (int)H) - o->y;
+			o->cropX = x;
+			o->cropY = y;
+			o->cropW = w;
+			o->cropH = h;
+			snprintf(o->name, sizeof(o->name), "img_%08x", hash);
+			if (o->w > 0 && o->h > 0) {
+				++_hdOverlaysCount;
+			}
+		}
 		_mdec.x = x;
 		_mdec.y = y;
 		_mdec.w = w;

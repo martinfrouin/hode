@@ -52,11 +52,16 @@ struct Video {
 	const uint8_t *_backgroundPsx;
 	char _backgroundHdName[32];
 	bool _backgroundHdActive;
+	char _imageHdName[16];
+	bool _imageHdActive;
 	HdOverlay _hdOverlays[16];
 	int _hdOverlaysCount;
 	uint16_t *_frontOwner;
 	uint8_t *_frontOwnerColor;
 	uint8_t *_residualLayer;
+	uint8_t *_shadowAlpha;
+	bool _hdShadowActive;
+	float _shadowRatio[256];
 	HdSprite _hdSprites[256];
 	int _hdSpritesCount;
 	bool _hdSpritesRecording;
@@ -66,6 +71,7 @@ struct Video {
 	~Video();
 
 	void initPsx();
+	void recordHdShadow(int pos, int msb, uint8_t prev, uint8_t color);
 
 	void updateGamePalette(const uint16_t *pal);
 	void updateGameDisplay(uint8_t *buf);

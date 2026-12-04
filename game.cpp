@@ -1823,6 +1823,10 @@ void Game::drawPlasmaCannon() {
 void Game::updateBackgroundPsx(int num) {
 	if (_res->_isPsx) {
 		const LvlBackgroundData *lvl = &_res->_resLvlScreenBackgroundDataTable[_res->_currentScreenResourceNum];
+		if (!lvl->backgroundBitmapTable[num]) {
+			warning("updateBackgroundPsx: no background %d for screen %d", num, _res->_currentScreenResourceNum);
+			return;
+		}
 		psxBackgroundName(_video->_backgroundHdName, sizeof(_video->_backgroundHdName), _currentLevel, _res->_currentScreenResourceNum, num);
 		_video->decodeBackgroundPsx(lvl->backgroundBitmapTable[num] + 4, -1, Video::W, Video::H);
 	}
