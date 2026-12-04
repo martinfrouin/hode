@@ -43,10 +43,15 @@ struct HdOverlay {
 	char name[24];
 };
 
+enum {
+	kHdSpriteBeam = 0x80
+};
+
 struct HdSprite {
 	uint32_t hash;
 	int x, y, w, h;
 	uint8_t flags;
+	uint32_t color[2];
 };
 
 struct System {
@@ -70,6 +75,7 @@ struct System {
 	virtual bool hasHdSprite(uint32_t hash) { return false; }
 	virtual void setHdSprites(const HdSprite *sprites, int spritesCount) {}
 	virtual void setHdShadow(const uint8_t *alpha) {}
+	virtual void setHdHighlight(int x, int y, int w, int h) {}
 	virtual void fillRect(int x, int y, int w, int h, uint8_t color) = 0;
 	virtual void copyRectWidescreen(int w, int h, const uint8_t *buf, const uint8_t *pal) = 0;
 	virtual void shakeScreen(int dx, int dy) = 0;

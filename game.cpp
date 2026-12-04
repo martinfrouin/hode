@@ -1802,14 +1802,16 @@ void Game::drawPlasmaCannon() {
 	do {
 		int x2 = _plasmaCannonXPointsTable1[index];
 		int y2 = _plasmaCannonYPointsTable1[index];
-		if (_plasmaCannonDirection == 1) {
-			_video->drawLine(x1 - 1, y1, x2 - 1, y2, 0xA9);
-			_video->drawLine(x1 + 1, y1, x2 + 1, y2, 0xA9);
-		} else {
-			_video->drawLine(x1, y1 - 1, x2, y2 - 1, 0xA9);
-			_video->drawLine(x1, y1 + 1, x2, y2 + 1, 0xA9);
+		if (!_video->drawHdBeam(x1, y1, x2, y2)) {
+			if (_plasmaCannonDirection == 1) {
+				_video->drawLine(x1 - 1, y1, x2 - 1, y2, 0xA9);
+				_video->drawLine(x1 + 1, y1, x2 + 1, y2, 0xA9);
+			} else {
+				_video->drawLine(x1, y1 - 1, x2, y2 - 1, 0xA9);
+				_video->drawLine(x1, y1 + 1, x2, y2 + 1, 0xA9);
+			}
+			_video->drawLine(x1, y1, x2, y2, 0xA6);
 		}
-		_video->drawLine(x1, y1, x2, y2, 0xA6);
 		x1 = x2;
 		y1 = y2;
 		index += 4;
@@ -2716,6 +2718,10 @@ int Game::displayHintScreen(int num, int pause) {
 			g_system->copyRect(0, 0, Video::W, Video::H, _video->_frontLayer, 256);
 		}
 		g_system->updateScreen(false);
+		if (isPsx && pause == 0 && num == 35) {
+			unmuteSound();
+			return displayPsxPauseMenu();
+		}
 		do {
 			g_system->processEvents();
 			if (confirmQuit) {
@@ -2737,6 +2743,40 @@ int Game::displayHintScreen(int num, int pause) {
 	}
 	unmuteSound();
 	return confirmQuit && quit == kQuitYes;
+}
+
+int Game::displayPsxPauseMenu() {
+	static const struct {
+		int x, y, w, h;
+	} items[] = {
+		{ 40, 59, 55, 20 }, // save
+		{ 40, 99, 102, 20 }, // quit
+		{ 40, 151, 118, 20 } // continue
+	};
+	static const int kSave = 0, kQuit = 1, kContinue = 2;
+	int selected = kContinue;
+	while (!g_system->inp.quit) {
+		g_system->setHdHighlight(items[selected].x, items[selected].y, items[selected].w, items[selected].h);
+		g_system->updateScreen(false);
+		g_system->processEvents();
+		if (g_system->inp.keyPressed(SYS_INP_UP)) {
+			selected = (selected + 2) % 3;
+		} else if (g_system->inp.keyPressed(SYS_INP_DOWN)) {
+			selected = (selected + 1) % 3;
+		} else if (g_system->inp.keyPressed(SYS_INP_ESC)) {
+			selected = kContinue;
+			break;
+		} else if (g_system->inp.keyReleased(SYS_INP_JUMP)) {
+			break;
+		}
+		g_system->sleep(30);
+	}
+	g_system->setHdHighlight(0, 0, 0, 0);
+	_video->_paletteChanged = true;
+	if (selected == kSave) {
+		saveSetupCfg();
+	}
+	return selected == kQuit;
 }
 
 void Game::removeLvlObjectFromList(LvlObject **list, LvlObject *ptr) {

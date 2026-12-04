@@ -80,6 +80,7 @@ struct Video {
 	void clearYuvBackBuffer();
 	void beginHdSprites();
 	void endHdSprites();
+	bool drawHdBeam(int x1, int y1, int x2, int y2);
 	void drawSpriteFront(const uint8_t *src, int x, int y, uint8_t flags, uint16_t w, uint16_t h);
 	void updateScreen();
 	void clearBackBuffer();

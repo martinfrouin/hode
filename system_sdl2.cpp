@@ -118,8 +118,12 @@ struct System_SDL2 : System {
 	virtual void setHdSprites(const HdSprite *sprites, int spritesCount);
 	virtual void setHdShadow(const uint8_t *alpha);
 	void drawHdShadow(const SDL_Rect *dst, int dx, int dy);
+	virtual void setHdHighlight(int x, int y, int w, int h);
+	void drawHdHighlight(const SDL_Rect *dst);
+	SDL_Rect _hdHighlight;
 	SDL_Texture *getHdSpriteTexture(uint32_t hash);
 	void drawHdSprites(const SDL_Rect *dst, int dx, int dy);
+	void drawHdBeam(const HdSprite *spr, int count, const SDL_Rect *dst, int dx, int dy);
 	void clearHdSpriteTextures();
 	virtual void fillRect(int x, int y, int w, int h, uint8_t color);
 	virtual void copyRectWidescreen(int w, int h, const uint8_t *buf, const uint8_t *pal);
@@ -616,6 +620,117 @@ void System_SDL2::drawHdShadow(const SDL_Rect *dst, int dx, int dy) {
 	SDL_RenderCopy(_renderer, _hdShadowTexture, 0, &d);
 }
 
+void System_SDL2::setHdHighlight(int x, int y, int w, int h) {
+	_hdHighlight.x = x;
+	_hdHighlight.y = y;
+	_hdHighlight.w = w;
+	_hdHighlight.h = h;
+}
+
+static SDL_Vertex makeVertex(float x, float y, uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
+	SDL_Vertex v;
+	v.position.x = x;
+	v.position.y = y;
+	v.color.r = r;
+	v.color.g = g;
+	v.color.b = b;
+	v.color.a = a;
+	v.tex_coord.x = v.tex_coord.y = 0;
+	return v;
+}
+
+static float segmentDistance(float px, float py, float ax, float ay, float bx, float by) {
+	const float dx = bx - ax, dy = by - ay;
+	float t = ((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy);
+	t = t < 0 ? 0 : (t > 1 ? 1 : t);
+	const float ex = px - ax - t * dx, ey = py - ay - t * dy;
+	return sqrtf(ex * ex + ey * ey);
+}
+
+static float triangleDistance(float px, float py, const float *t) {
+	float d = segmentDistance(px, py, t[0], t[1], t[2], t[3]);
+	d = MIN(d, segmentDistance(px, py, t[2], t[3], t[4], t[5]));
+	d = MIN(d, segmentDistance(px, py, t[4], t[5], t[0], t[1]));
+	bool inside = true;
+	for (int i = 0; i < 3; ++i) {
+		const float *a = t + i * 2, *b = t + ((i + 1) % 3) * 2;
+		if ((b[0] - a[0]) * (py - a[1]) - (b[1] - a[1]) * (px - a[0]) < 0) {
+			inside = false;
+		}
+	}
+	return inside ? -d : d;
+}
+
+static float roundedRectDistance(float px, float py, float cx, float cy, float hw, float hh, float r) {
+	const float qx = fabsf(px - cx) - hw + r, qy = fabsf(py - cy) - hh + r;
+	const float ox = MAX(qx, 0.f), oy = MAX(qy, 0.f);
+	return sqrtf(ox * ox + oy * oy) + MIN(MAX(qx, qy), 0.f) - r;
+}
+
+template <typename F>
+static void addSoftGrid(std::vector<SDL_Vertex> &v, float x0, float y0, float x1, float y1, float step, F shade) {
+	const int nx = MAX(1, (int)((x1 - x0) / step)), ny = MAX(1, (int)((y1 - y0) / step));
+	std::vector<SDL_Vertex> g((nx + 1) * (ny + 1));
+	for (int j = 0; j <= ny; ++j) {
+		for (int i = 0; i <= nx; ++i) {
+			SDL_Vertex &q = g[j * (nx + 1) + i];
+			q.position.x = x0 + (x1 - x0) * i / nx;
+			q.position.y = y0 + (y1 - y0) * j / ny;
+			q.color = shade(q.position.x, q.position.y);
+			q.tex_coord.x = q.tex_coord.y = 0;
+		}
+	}
+	for (int j = 0; j < ny; ++j) {
+		for (int i = 0; i < nx; ++i) {
+			const SDL_Vertex *a = &g[j * (nx + 1) + i], *b = a + 1, *c = a + nx + 1, *d = c + 1;
+			v.push_back(*a); v.push_back(*b); v.push_back(*c);
+			v.push_back(*b); v.push_back(*d); v.push_back(*c);
+		}
+	}
+}
+
+void System_SDL2::drawHdHighlight(const SDL_Rect *dst) {
+	if (_hdHighlight.w <= 0) {
+		return;
+	}
+	SDL_Rect full;
+	if (!dst) {
+		full.x = full.y = 0;
+		SDL_RenderGetLogicalSize(_renderer, &full.w, &full.h);
+		dst = &full;
+	}
+	const float u = dst->w / (float)_screenW;
+	const float x0 = dst->x + _hdHighlight.x * u, x1 = x0 + _hdHighlight.w * u;
+	const float y0 = dst->y + _hdHighlight.y * dst->h / (float)_screenH, y1 = y0 + _hdHighlight.h * dst->h / (float)_screenH;
+	const float cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, feather = 7 * u;
+	std::vector<SDL_Vertex> v;
+	addSoftGrid(v, x0 - feather, y0 - feather, x1 + feather, y1 + feather, 2 * u, [&](float px, float py) {
+		const float d = roundedRectDistance(px, py, cx, cy, (x1 - x0) / 2 - 2 * u, (y1 - y0) / 2 - 4 * u, 4 * u);
+		const float k = d <= 0 ? 1.f : expf(-(d * d) / (2 * (2.5f * u) * (2.5f * u)));
+		SDL_Color c = { 45, 80, 170, (uint8_t)(k * 150) };
+		return c;
+	});
+	SDL_SetRenderDrawBlendMode(_renderer, SDL_BLENDMODE_ADD);
+	SDL_RenderGeometry(_renderer, 0, v.data(), v.size(), 0, 0);
+	const float ax = x0 - 12 * u;
+	const float tri[6] = { ax, cy - 5 * u, ax + 8 * u, cy, ax, cy + 5 * u };
+	v.clear();
+	addSoftGrid(v, ax - 5 * u, cy - 10 * u, ax + 13 * u, cy + 10 * u, .5f * u, [&](float px, float py) {
+		const float d = triangleDistance(px, py, tri) / u;
+		SDL_Color c;
+		if (d < -1.2f) {
+			const float k = MIN(1.f, (-1.2f - d) / .5f);
+			c.r = (uint8_t)(70 + k * 180); c.g = (uint8_t)(120 + k * 130); c.b = 255; c.a = 255;
+		} else {
+			c.r = 70; c.g = 120; c.b = 255;
+			c.a = (uint8_t)(d < 0 ? 255 : 255 * expf(-d * d / 2.f) * .85f);
+		}
+		return c;
+	});
+	SDL_SetRenderDrawBlendMode(_renderer, SDL_BLENDMODE_BLEND);
+	SDL_RenderGeometry(_renderer, 0, v.data(), v.size(), 0, 0);
+}
+
 void System_SDL2::clearHdSpriteTextures() {
 	for (std::unordered_map<uint32_t, HdSpriteTexture>::iterator it = _hdSpriteTextures.begin(); it != _hdSpriteTextures.end(); ++it) {
 		if (it->second.texture) {
@@ -754,6 +869,15 @@ void System_SDL2::drawHdSprites(const SDL_Rect *dst, int dx, int dy) {
 	SDL_RenderSetClipRect(_renderer, _hdWide ? 0 : dst);
 	for (size_t i = 0; i < _hdSprites.size(); ++i) {
 		const HdSprite *spr = &_hdSprites[i];
+		if (spr->flags & kHdSpriteBeam) {
+			size_t count = 1;
+			while (i + count < _hdSprites.size() && (_hdSprites[i + count].flags & kHdSpriteBeam)) {
+				++count;
+			}
+			drawHdBeam(spr, count, dst, dx, dy);
+			i += count - 1;
+			continue;
+		}
 		SDL_Texture *t = getHdSpriteTexture(spr->hash);
 		if (!t) {
 			continue;
@@ -773,6 +897,64 @@ void System_SDL2::drawHdSprites(const SDL_Rect *dst, int dx, int dy) {
 		SDL_RenderCopyEx(_renderer, t, 0, &d, 0, 0, (SDL_RendererFlip)flip);
 	}
 	SDL_RenderSetClipRect(_renderer, 0);
+}
+
+static void addBeamBand(std::vector<SDL_Vertex> &v, float x1, float y1, float x2, float y2, float inner, float outer, uint32_t rgb, uint8_t alpha) {
+	float ux = x2 - x1, uy = y2 - y1;
+	const float len = sqrtf(ux * ux + uy * uy);
+	if (len < 0.001f) {
+		return;
+	}
+	ux /= len;
+	uy /= len;
+	x1 -= ux * inner;
+	y1 -= uy * inner;
+	x2 += ux * inner;
+	y2 += uy * inner;
+	const float nx = -uy, ny = ux;
+	const float offsets[4] = { -outer, -inner, inner, outer };
+	const uint8_t alphas[4] = { 0, alpha, alpha, 0 };
+	SDL_Vertex p[2][4];
+	for (int i = 0; i < 4; ++i) {
+		for (int e = 0; e < 2; ++e) {
+			SDL_Vertex &q = p[e][i];
+			q.position.x = (e ? x2 : x1) + nx * offsets[i];
+			q.position.y = (e ? y2 : y1) + ny * offsets[i];
+			q.color.r = rgb >> 16;
+			q.color.g = rgb >> 8;
+			q.color.b = rgb;
+			q.color.a = alphas[i];
+			q.tex_coord.x = q.tex_coord.y = 0;
+		}
+	}
+	for (int i = 0; i < 3; ++i) {
+		v.push_back(p[0][i]); v.push_back(p[1][i]); v.push_back(p[0][i + 1]);
+		v.push_back(p[0][i + 1]); v.push_back(p[1][i]); v.push_back(p[1][i + 1]);
+	}
+}
+
+void System_SDL2::drawHdBeam(const HdSprite *spr, int count, const SDL_Rect *dst, int dx, int dy) {
+	static const struct {
+		float inner, outer;
+		int color;
+		uint8_t alpha;
+	} layers[] = {
+		{ .5f, 3.f, 1, 80 },
+		{ 1.f, 1.7f, 1, 255 },
+		{ .3f, .8f, 0, 255 }
+	};
+	const float sx = dst->w / (float)_screenW, sy = dst->h / (float)_screenH;
+	std::vector<SDL_Vertex> v;
+	for (size_t l = 0; l < ARRAYSIZE(layers); ++l) {
+		for (int i = 0; i < count; ++i) {
+			const HdSprite *s = &spr[i];
+			const float x1 = dst->x + (s->x + dx + .5f) * sx, y1 = dst->y + (s->y + dy + .5f) * sy;
+			const float x2 = dst->x + (s->w + dx + .5f) * sx, y2 = dst->y + (s->h + dy + .5f) * sy;
+			addBeamBand(v, x1, y1, x2, y2, layers[l].inner * sx, layers[l].outer * sx, s->color[layers[l].color], layers[l].alpha);
+		}
+	}
+	SDL_SetRenderDrawBlendMode(_renderer, SDL_BLENDMODE_BLEND);
+	SDL_RenderGeometry(_renderer, 0, v.data(), v.size(), 0, 0);
 }
 
 void System_SDL2::fillRect(int x, int y, int w, int h, uint8_t color) {
@@ -864,6 +1046,7 @@ void System_SDL2::updateScreen(bool drawWidescreen) {
 			drawHdShadow(&r, 0, 0);
 		}
 		SDL_RenderCopy(_renderer, _texture, 0, &r);
+		drawHdHighlight(&r);
 	} else {
 		drawBackground(0);
 		if (drawWidescreen) {
@@ -871,6 +1054,7 @@ void System_SDL2::updateScreen(bool drawWidescreen) {
 			drawHdShadow(0, _shakeDx, _shakeDy);
 		}
 		SDL_RenderCopy(_renderer, _texture, 0, 0);
+		drawHdHighlight(0);
 	}
 	SDL_RenderPresent(_renderer);
 	++_frameCounter;

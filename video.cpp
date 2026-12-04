@@ -98,6 +98,24 @@ void Video::endHdSprites() {
 	}
 }
 
+bool Video::drawHdBeam(int x1, int y1, int x2, int y2) {
+	if (!_hdSpritesRecording || _hdSpritesCount >= (int)ARRAYSIZE(_hdSprites)) {
+		return false;
+	}
+	HdSprite *spr = &_hdSprites[_hdSpritesCount++];
+	spr->hash = 0;
+	spr->x = x1;
+	spr->y = y1;
+	spr->w = x2;
+	spr->h = y2;
+	spr->flags = kHdSpriteBeam;
+	const uint8_t *core = &_palette[0xA6 * 3];
+	const uint8_t *halo = &_palette[0xA9 * 3];
+	spr->color[0] = (core[0] << 16) | (core[1] << 8) | core[2];
+	spr->color[1] = (halo[0] << 16) | (halo[1] << 8) | halo[2];
+	return true;
+}
+
 void Video::drawSpriteFront(const uint8_t *src, int x, int y, uint8_t flags, uint16_t w, uint16_t h) {
 	decodeSPR(src, _frontLayer, x, y, flags, w, h);
 	if (!_hdSpritesRecording) {
